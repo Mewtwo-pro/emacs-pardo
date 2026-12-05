@@ -27,7 +27,7 @@
 
 ;; Barra activa en negro con texto blanco
 (set-face-attribute 'mode-line nil
-    :background "black"
+    :background "black"                 
     :foreground "white"
     :box nil)
 
@@ -146,6 +146,95 @@
           (when next-group
             (my-jump--recursive next-group))))))))
 
+(defvar palabra-view "")
+(defvar line-jump-labels
+'("a" "b" "c" "d" "e" "f" "g" "h" "i" "j" "k" "l" "m"
+"n" "o" "p" "q" "r" "s" "t" "u" "v" "w" "x" "y")
+  "Teclas disponibles para etiquetar los saltos en la pantalla.")
+
+(defun line-jump--build-groups (items)
+  "Divide ITEMS en grupos etiquetados. Si excede, el resto va a la 'z'."
+  (let ((groups (make-hash-table :test 'equal))
+        (overflow nil)
+        (labels-count (length line-jump-labels)))
+
+    (dotimes (i (length items))
+      (if (< i labels-count)
+          (puthash (nth i line-jump-labels)
+                   (list (nth i items))
+                   groups)
+        (push (nth i items) overflow)))
+
+    (when overflow
+      (puthash "z" (nreverse overflow) groups))
+
+    groups))
+(defun line-jump--draw-labels (groups)
+  "Dibuja etiquetas temporales 'inline' (encima del texto) sin desplazarlo."
+  (let ((overlays nil))
+    (maphash
+     (lambda (key items)
+       ;; El desborde "z" se dibuja en todas las posiciones sobrantes
+       (dolist (pos items)
+         (let ((ov (make-overlay pos (min (1+ pos) (point-max)))))
+           (overlay-put
+            ov
+            'display
+            (propertize
+             key
+             'face 'sugerencia-face))
+           (push ov overlays))))
+     groups)
+    overlays))
+(defun line-jump--select-word (items)
+  "Filtra recursivamente las posiciones en base a las teclas presionadas."
+  (cond
+   ((null items)
+    nil)
+   ((= (length items) 1)
+    (goto-char (car items)))
+   (t
+    (let* ((groups (line-jump--build-groups items))
+           (overlays (line-jump--draw-labels groups))
+           (choices (mapcar #'string-to-char
+                            (hash-table-keys groups)))
+           (key (char-to-string
+                 (read-char-choice
+                  "Selecciona letra (z para más opciones): "
+                  choices))))
+      ;; Limpiar overlays de la ronda actual antes de la siguiente acción
+      (mapc #'delete-overlay overlays)
+      (let ((next-items (gethash key groups)))
+        (when next-items
+          (if (string= key "z")
+              ;; Si se presionó 'z', pasamos recursivamente la lista sobrante
+              (line-jump--select-word next-items)
+            ;; Si se presionó cualquier otra letra, vamos directo o desempatamos
+            (line-jump--select-word next-items))))))))
+
+(defun line-jump--get-current-line-matches (search-word)
+  (setq var-toggle 1)
+  (let ((starts nil)
+        (line-start (line-beginning-position))
+        (line-end (line-end-position)))
+    (save-excursion
+      (goto-char line-start)
+      ;; Busca la palabra dentro de los límites de la línea actual
+      (while (and (< (point) line-end)
+                  (re-search-forward (regexp-quote search-word) line-end t))
+        (push (match-beginning 0) starts)))
+    (nreverse starts)))
+
+(defun line-word-search-jump ()         
+  (interactive)
+  (let* ((target (read-string "Buscar : "))
+         (matches (unless (string-empty-p target)
+                    (line-jump--get-current-line-matches target))))
+    (if matches
+        (line-jump--select-word matches)
+      (message "No se encontraron coincidencias en esta línea para '%s'." target))))
+    
+
 (defun seleccionar-simbolo-actual ()
 	"Selecciona el simbolo completo donde esta el cursor."
 	(interactive)
@@ -200,16 +289,15 @@
     (setq busqueda-term-buffer term-buffer)
 
     (message "Escribe tu comando y presiona Enter.")))
-
-(defun set-term-command ()
+(defun mi/nueva-term ()
+  "Abre una nueva instancia de term con /bin/bash sin reutilizar buffers."
   (interactive)
-  (tab-bar-new-tab)
-  (term "/bin/bash")
-  (term-send-string (get-buffer-process (current-buffer)) "ls\n"))
+  (let ((term-buffer (generate-new-buffer-name "*term-bash*")))
+    (ansi-term "/bin/bash" term-buffer)))
 (defun new-term-mode ()
   (interactive)
   (tab-bar-new-tab)
-  (term "/bin/bash") 
+  (mi/nueva-term)
   (BuscarMode))
   
 (with-eval-after-load 'term
@@ -240,9 +328,7 @@
               (push pos matches))))))
     (nreverse matches)))
 
-;;;###autoload
 (defun pro-blink ()
-  "Lee un texto en el minibuffer y salta recursivamente a las coincidencias visibles."
   (interactive)
   (setq accion-buscar nil)
   (let ((name
@@ -269,8 +355,13 @@
          (if (null matches)
              (message "No se encontraron coincidencias para: %s" name)
            (my-jump--recursive matches))))))
-   (setq my-toggle-var 1)
-           )
+   (setq my-toggle-var 1))                            
+(defun mi/borrar-linea-sin-copiar ()    
+  "Elimina la línea actual sin añadirla al kill ring."
+  (interactive)
+  (delete-region (line-beginning-position)
+                 (min (point-max) (1+ (line-end-position)))))
+   
 (defvar x-search "def")       
 (defun pro-searh () 
 		(interactive)
@@ -301,6 +392,122 @@
 	)
 	)
 )   
+(defun set-select-buscar ()
+    (interactive)
+    (when (use-region-p)    
+    (setq x-search 
+        (buffer-substring-no-properties
+            (region-beginning)
+            (region-end)
+        )))
+    (deactivate-mark)
+    (setq buscar-contex 1)              
+    (setq my-toggle-var 1) 
+    (messages-mode my-toggle-var)
+    (message "Buscando : %s" x-search)
+)
+(defun reactivar-buscar()
+    (interactive)
+    (setq buscar-contex 1)
+    (setq my-toggle-var 1)
+    (messages-mode my-toggle-var)
+    (message "Buscando : %s" x-search)
+)
+
+;; line - select jump    
+(defface sugerencia-face
+  '((t (:foreground "#707070"
+        :background "#bb9fd4"
+        :weight bold)))
+  "Cara para las etiquetas de line-jump.")
+
+(defun smart-jump-with-folds ()
+  (interactive)
+  (let* ((labels (append (number-sequence ?a ?z)
+                         (number-sequence ?A ?Z)))
+         (label-map (make-hash-table))
+         (overlays '())
+         (idx 0)
+         (start (window-start))
+         (end (window-end)))
+
+    ;; Detectar overlay de fold (hideshow)
+    (defun my-fold-overlay-at (pos)
+      (when (bound-and-true-p hs-minor-mode)
+        (cl-find-if
+         (lambda (ov)
+            (overlay-get ov 'hs))
+         (overlays-at pos))))
+
+    ;; 1. Dibujar etiquetas
+    (save-excursion
+      (goto-char start)
+      (while (and (< (point) end)
+                  (< idx (length labels)))
+
+        ;; Solo etiquetar líneas visibles
+        (unless (invisible-p (point))
+          (let* ((char (nth idx labels))
+                 (pos (line-beginning-position))
+                 (ov (make-overlay pos pos)))
+
+            ;; guardar relación char ? posición
+            (puthash char pos label-map)
+
+            ;; mostrar overlay
+            (overlay-put ov 'before-string
+                         (propertize (format " %c " char)
+                                     'face 'sugerencia-face))
+            (push ov overlays)
+
+            (setq idx (1+ idx))))
+
+        ;; Saltar folds correctamente
+        (let ((ov (my-fold-overlay-at (point))))
+        
+
+          (if ov
+              (goto-char (overlay-end ov)) ;; salto directo al final del fold
+            (forward-line 1)))))
+
+    (redisplay)
+                            (define-key minibuffer-local-map (kbd "RET")
+                              (lambda ()
+                               (interactive)
+                                      (mi-mayuscula-anterior-al-enter)))
+
+    (define-key minibuffer-local-map (kbd "SPC")
+     (lambda ()
+      (interactive)
+      (exit-minibuffer)))
+
+    ;; 2. input
+    (let ((input (read-string "Ir a (e) o rango (ex): ")))
+
+      ;; limpiar overlays
+      (mapc #'delete-overlay overlays)
+
+      ;; 3. lógica
+      (cond
+       ;; salto simple
+       ((= (length input) 1)
+       	(setq my-toggle-var 1)
+        (let ((target (gethash (string-to-char input) label-map)))
+          (when target
+            (goto-char target))))
+
+       ;; selección rango
+       ((>= (length input) 2)
+    (setq my-toggle-var 2)
+	(setq mode-select 1)
+        (let* ((start-pos (gethash (aref input 0) label-map))
+               (end-pos   (gethash (aref input 1) label-map)))
+          (when (and start-pos end-pos)
+            (goto-char start-pos)       
+            (set-mark (point))
+            (goto-char end-pos)
+            (forward-line 1))))))))
+	    
 (defvar mi/atajos-registrados nil
   "Lista de atajos personalizados: ((TECLA . DESCRIPCION) ...).")
 
@@ -329,7 +536,6 @@
       (message "Tecla: %s | Descripción: %s"
                (car atajo)
                (or (cdr atajo) "")))))
-    
 (defvar mode-select 0)
 (defvar num-mode 0)
 (defvar my-toggle-var 0)
@@ -476,6 +682,28 @@
     (define-key dired-mode-map (kbd "c") #'my/dired-copy-full-path)
     (define-key dired-mode-map (kbd "z") #'my-dired-do-delete)
 ) 
+(defvar mi/comandos-info nil
+  "Lista de referencia de comandos: ((TITULO . DETALLE) ...).")
+
+(defun mi/registrar-comando (title info)
+  "Registra TITLE con su bloque INFO para consulta rápida."
+  (setf (alist-get title mi/comandos-info nil nil #'equal)
+        info))
+
+(defun mi/buscar-comando ()
+  "Busca un comando por título y muestra su información detallada."
+  (interactive)
+  (unless mi/comandos-info
+    (user-error "No hay comandos registrados todavía"))
+  (let* ((candidatos
+          (mapcar (lambda (item)
+                    (cons (car item) (cdr item)))
+                  mi/comandos-info))
+         (seleccion (completing-read "Comando: " candidatos nil t))
+         (info (cdr (assoc seleccion candidatos))))
+    (when info
+      (with-output-to-temp-buffer "*Info Comando*"
+        (princ (format "=== %s ===\n\n%s\n" seleccion info))))))
 (defun mi/elegir-tab ()
   "Elige una pestaña abierta de tab-bar usando completing-read y salta a ella."
   (interactive)
@@ -524,8 +752,17 @@
   (interactive)
   (let ((tecla (read-char "ch :")))
     (pcase tecla
+      (?s (insert "@"))
       (?e (insert "<>")(backward-char))
       (_  (message "Tecla no asignada: %c" tecla)))))       
+(defun mi-menu-enter() 
+  (interactive)
+    (let ((tecla (read-char "key :")))
+      (pcase tecla
+       (?b (beginning-of-buffer))
+       (?m (end-of-buffer))
+       (_  (message "Tecla no asignada: %c" tecla))))
+             (setq my-toggle-var 1))
 (defun mi-menu-g()
   "Espera una sola letra y ejecuta una acción al instante."
   (interactive)
@@ -534,17 +771,22 @@
       (?u (new-term-mode))
       (?\s (call-interactively 'execute-extended-command))
       (_  (message "Tecla no asignada: %c" tecla)))))       
+(defun selectall ()
+  (setq my-toggle-var 2)
+    (setq mode-select 1)
+  (mark-whole-buffer))
 (defun mi-menu-b()
   "Espera una sola letra y ejecuta una acción al instante."
   (interactive)
   (let ((tecla (read-char "key :")))
     (pcase tecla
-      (?d (kill-line))
+      (?d (kill-line)(setq my-toggle-var 1))
       (?m (mi/elegir-buffer))
+      (?f (selectall))
+      (?v (mi/buscar-comando))
 	    (?t (call-interactively 'mi/buscar-atajo))
-      (?s (kill-region (point) (save-excursion (back-to-indentation) (point))))
+      (?s (kill-region (point) (save-excursion (back-to-indentation) (point)))(setq my-toggle-var 1))
       (_  (message "Tecla no asignada: %c" tecla))))
-   (setq my-toggle-var 1)
       ) 
 (defun messages-mode (name)
 	(setq-default mode-line-format
@@ -642,7 +884,8 @@
 	 ;(copiar-ruta))
 	((= my-toggle-var 1)
 		(setq my-toggle-var 0)
-    (pro-blink))
+    (line-word-search-jump)
+         (setq my-toggle-var 1))
 	((= my-toggle-var 0)
 	    (insert "e")
 	)
@@ -656,7 +899,14 @@
 	(interactive)
 	(cond
 	 ;(copiar-ruta))
-	((= my-toggle-var 0)
+	((= my-toggle-var 1)
+   		(setq my-toggle-var 0)
+    (smart-jump-with-folds)
+    (define-key minibuffer-local-map (kbd "RET")
+      (lambda ()
+      (interactive)
+      (exit-minibuffer))))
+    ((= my-toggle-var 0)
 	    (insert "f")
 	)
    ((= my-toggle-var 4)
@@ -699,8 +949,7 @@
 (defun my-i-function ()
 	(interactive)
 	(cond
-	 ;(copiar-ruta))
-	((= my-toggle-var 1)
+    ((= my-toggle-var 1)
 		(setq my-toggle-var 2)
     (messages-mode my-toggle-var))
 	((= my-toggle-var 0)
@@ -785,6 +1034,11 @@
    ((= my-toggle-var 4)
     (insert "|")
 		(setq my-toggle-var 0))
+   ((= my-toggle-var 2)
+		(setq my-toggle-var 1)
+     (tab-close)) 
+   ((= my-toggle-var 1)
+	   	(call-interactively 'other-window))
     (t
     (messages-mode my-toggle-var))))
 
@@ -798,6 +1052,9 @@
 	  ((and (= my-toggle-var 0)(= num-mode 0)) 
 	    (insert "n")
 	)
+   ((= my-toggle-var 2)
+		(setq my-toggle-var 1)
+     (delete-window)) 
    ((= my-toggle-var 1)
     (seleccionar-simbolo-actual)
 		(setq mode-select 1)
@@ -876,7 +1133,12 @@
 (defun my-r-function ()
 	(interactive)
 	(cond
-	 ;(copiar-ruta))
+    ((= my-toggle-var 2)
+     (setq my-toggle-var 1)
+     (setq mode-select 0)
+         (call-interactively 'kill-region))
+     	((= my-toggle-var 1)
+        (kill-whole-line))
 	((= my-toggle-var 0)
 	    (insert "r")
 	)
@@ -909,7 +1171,9 @@
 (defun my-t-function ()
 	(interactive)
 	(cond
-	 ;(copiar-ruta))
+    ((= my-toggle-var 1)
+        (setq my-toggle-var 0)
+        (pro-blink))
 	((= my-toggle-var 0)
 	    (insert "t")
 	)
@@ -947,7 +1211,8 @@
 (defun my-v-function ()
 	(interactive)
 	(cond
-	 ;(copiar-ruta))
+    	((= my-toggle-var 2)
+        (set-select-buscar))
 	((= my-toggle-var 0)
 	    (insert "v")
 	)
@@ -960,7 +1225,8 @@
 (defun my-w-function ()
 	(interactive)
 	(cond
-	 ;(copiar-ruta))
+	 ((= my-toggle-var 2)     
+     (reactivar-buscar))
 	 ((= my-toggle-var 1)
 		(yank)
 		(message "Texto pegado"))
@@ -977,7 +1243,7 @@
 	(interactive)
 	(cond
 	 ((= my-toggle-var 1)
-		(kill-whole-line)
+		(mi/borrar-linea-sin-copiar)
 		(message "Línea borrada")) 
 	((= my-toggle-var 0)
 	    (insert "x")
@@ -993,8 +1259,7 @@
 	(cond
 	 ;(copiar-ruta))
 	((= my-toggle-var 1)
-		(setq my-toggle-var 0)
-    (mi/elegir-tab))
+    (tab-next))
 	((= my-toggle-var 0)
 	    (insert "y")
 	)
@@ -1086,9 +1351,11 @@
 (defun my-enter-funcion ()
 	(interactive)
 	(cond
-	 ((= my-toggle-var 0)
-    (mi-mayuscula-anterior-al-enter)
-    )
+	 ((= my-toggle-var 1)
+      (setq my-toggle-var 0)
+     (mi-menu-enter))
+     ((= my-toggle-var 0)
+      (mi-mayuscula-anterior-al-enter))
 	 ((= my-toggle-var 4)
 		(let ((indent (current-indentation)))
 			(newline)
@@ -1146,6 +1413,8 @@
 (mi/registrar-atajo "bs" "delete line left")
 (mi/registrar-atajo "bd" "delete line right")
 (mi/registrar-atajo "c" "copy path file (dired-mode)")
+(mi/registrar-atajo "in" "delete tab")
+(mi/registrar-atajo "im" "delete window")
 (mi/registrar-atajo "z" "eliminar file (dired-mode)")
   
 (add-hook 'html-mode-hook #'apheleia-mode)
@@ -1157,3 +1426,27 @@
 (add-hook 'web-mode-hook #'apheleia-mode)
 (add-hook 'css-mode-hook #'apheleia-mode)
 
+(mi/registrar-comando
+ "Crear entorno virtual en Python"
+ "Windows: python -m venv .venv\nmacOS / Linux: python3 -m venv .venv")
+(mi/registrar-comando
+ "markdown a html (pandoc)"
+ "pandoc documento.md -s -o documento.html")
+(mi/registrar-comando
+ "de html a pdf (weasyprint)"
+ "weasyprint pagina.html salida.pdf")
+(mi/registrar-comando
+ "basic html plantilla"
+ "<!DOCTYPE html>
+<html lang=\"en\">
+  <head>
+    <meta charset=\"UTF-8\">
+    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">
+    <meta http-equiv=\"X-UA-Compatible\" content=\"ie=edge\">
+    <title>HTML 5 Boilerplate</title>
+    <link rel=\"stylesheet\" href=\"style.css\">
+  </head>
+  <body>
+    <script src=\"index.js\"></script>
+  </body>
+</html>")
