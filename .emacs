@@ -146,6 +146,75 @@
           (when next-group
             (my-jump--recursive next-group))))))))
 
+(defun seleccionar-simbolo-actual ()
+	"Selecciona el simbolo completo donde esta el cursor."
+	(interactive)
+	(let ((inicio (bounds-of-thing-at-point 'symbol)))
+		(when inicio
+			(goto-char (car inicio))
+			(set-mark (cdr inicio))
+			(activate-mark))))
+      
+;; terminal mode
+(require 'subr-x)
+(defvar-local busqueda-term-buffer nil)
+(defun FinalizarInput ()
+  (interactive)
+  (let ((comando (string-trim (buffer-string)))
+        (term-buffer busqueda-term-buffer))
+    (when (buffer-live-p term-buffer)
+      (with-current-buffer term-buffer
+        (let ((proc (get-buffer-process term-buffer)))
+          (when proc
+            (term-send-string proc (concat comando "\n"))))))
+    (message "Enviado.")))
+    
+;; Modo mayor para el buffer temporal
+(define-derived-mode busqueda-term-mode text-mode "BusquedaTerm"
+  "Modo para ingresar comandos a una terminal.")
+(defun CerrarBuscarMode ()
+  "Cierra la ventana y el buffer de entrada de comandos."
+  (interactive)
+  (kill-buffer-and-window)
+  (tab-bar-close-tab)
+  )
+;; Tecla Suprimir (Delete) para enviar el comando
+(define-key busqueda-term-mode-map (kbd "<delete>") #'FinalizarInput)
+;; Tecla Escape para cerrar la ventana y el buffer
+(define-key busqueda-term-mode-map (kbd "<escape>") #'CerrarBuscarMode)
+(defun BuscarMode ()
+  (interactive)
+  (let ((term-buffer (current-buffer)))
+    ;; Abre una ventana pequeña abajo
+    (split-window-vertically -4)
+    (other-window 1)
+
+    ;; Crea un NUEVO buffer temporal
+    (switch-to-buffer (generate-new-buffer "*BusquedaTerm*"))
+    (erase-buffer)
+
+    ;; Activa el modo especial
+    (busqueda-term-mode)
+
+    ;; Este buffer recuerda a qué terminal pertenece
+    (setq busqueda-term-buffer term-buffer)
+
+    (message "Escribe tu comando y presiona Enter.")))
+
+(defun set-term-command ()
+  (interactive)
+  (tab-bar-new-tab)
+  (term "/bin/bash")
+  (term-send-string (get-buffer-process (current-buffer)) "ls\n"))
+(defun new-term-mode ()
+  (interactive)
+  (tab-bar-new-tab)
+  (term "/bin/bash") 
+  (BuscarMode))
+  
+(with-eval-after-load 'term
+  (define-key term-raw-map (kbd "-") #'BuscarMode))
+    
 ;;;###autoload
 (defun visible-char-jump (char)
   "Salta a una ocurrencia visible de CHAR en la ventana actual."
@@ -330,7 +399,6 @@
       (call-process "xdg-open" nil 0 nil path)))))
   
 (defun mi-dired-crear-nodo (nombre)
-  (interactive "sNew file (carpeta /): ")
   (let ((ruta-completa (expand-file-name nombre dired-directory)))
     (if (string-suffix-p "/" nombre)
         ;; Si termina en /, creamos un directorio
@@ -340,17 +408,40 @@
       ;; Si no, creamos un archivo vacío
       (progn
         (write-region "" nil ruta-completa nil nil nil 'excl)
-        (message "Archivo creado: %s" nombre)(setq var-toggle 1)))
+        (message "Archivo creado: %s" nombre)(setq my-toggle-var 1)))
     ;; Refrescar el buffer de Dired para ver los cambios inmediatamente
     (revert-buffer)))
+(defun new_file_dired () 
+		(interactive)
+		(setq my-toggle-var 0)
+		(define-key minibuffer-local-map (kbd "TAB")  
+				(lambda ()
+			(interactive)
+      (if (= my-toggle-var 4)
+	     (forward-char)
+			(setq my-toggle-var 4))
+     )) 
+		(define-key minibuffer-local-map (kbd "RET")
+	(lambda ()
+			(interactive)
+			(setq buscar-contex 1)
+			(setq my-toggle-var 1) 
+			(setq accion-buscar 'buscar-on)
+			(exit-minibuffer)) 
+		)
+		(let* ((name (read-string "New file (carpeta /): ")))
+	(pcase accion-buscar 
+			('buscar-on 
+        (mi-dired-crear-nodo name)
+			))))   
 (defun new-file-dired ()
     (interactive)
-    (setq var-toggle 0)
-    (call-interactively 'mi-dired-crear-nodo)
+    (setq my-toggle-var 0)
+    (call-interactively 'new_file_dired)
 )
 (defun renombrar-dired ()
     (interactive)
-    (setq var-toggle 0)
+    (setq my-toggle-var 0)
     (call-interactively 'dired-do-rename)
 )
 
@@ -368,7 +459,7 @@
 
 (defun my-dired-do-delete ()
     (interactive)
-    (setq var-toggle 0)
+    (setq my-toggle-var 0)
     (call-interactively 'dired-do-delete))
 (with-eval-after-load 'dired
     (define-key dired-mode-map (kbd "j") #'buscar-dired)
@@ -385,15 +476,63 @@
     (define-key dired-mode-map (kbd "c") #'my/dired-copy-full-path)
     (define-key dired-mode-map (kbd "z") #'my-dired-do-delete)
 ) 
-      
+(defun mi/elegir-tab ()
+  "Elige una pestaña abierta de tab-bar usando completing-read y salta a ella."
+  (interactive)
+  (let* ((tabs (funcall tab-bar-tabs-function))
+         (indice 0)
+         (opciones
+          (mapcar (lambda (tab)
+                    (setq indice (1+ indice))
+                    (let* ((nombre (alist-get 'name tab))
+                           (actual (eq (car tab) 'current-tab))
+                           (etiqueta
+                            (format "%d: %s%s"
+                                    indice
+                                    nombre
+                                    (if actual "  [actual]" ""))))
+                      (cons etiqueta indice)))
+                  tabs))
+         (seleccion
+          (completing-read "Tab: "
+                           (mapcar #'car opciones)
+                           nil t)))
+    (tab-bar-select-tab (cdr (assoc seleccion opciones))))
+    (setq my-toggle-var 1))
+(defun mi/elegir-buffer ()
+  "Elige un buffer existente usando completing-read y salta a él."
+  (interactive)
+  (let* ((buffers (buffer-list))
+         (opciones
+          (mapcar (lambda (buf)
+                    (let* ((nombre (buffer-name buf))
+                           (archivo (buffer-file-name buf))
+                           (etiqueta
+                            (if archivo
+                                (format "%s  [%s]"
+                                        nombre
+                                        (mi/abreviar-ruta archivo))
+                              nombre)))
+                      (cons etiqueta buf)))
+                  buffers))
+         (seleccion
+          (completing-read "Buffer: "
+                           (mapcar #'car opciones)
+                           nil t)))
+    (switch-to-buffer (cdr (assoc seleccion opciones)))))     
+(defun mi-menu-char()
+  (interactive)
+  (let ((tecla (read-char "ch :")))
+    (pcase tecla
+      (?e (insert "<>")(backward-char))
+      (_  (message "Tecla no asignada: %c" tecla)))))       
 (defun mi-menu-g()
   "Espera una sola letra y ejecuta una acción al instante."
   (interactive)
   (let ((tecla (read-char "key :")))
     (pcase tecla
-      (?g (save-buffer))
+      (?u (new-term-mode))
       (?\s (call-interactively 'execute-extended-command))
-      (?c (kill-current-buffer))
       (_  (message "Tecla no asignada: %c" tecla)))))       
 (defun mi-menu-b()
   "Espera una sola letra y ejecuta una acción al instante."
@@ -401,6 +540,7 @@
   (let ((tecla (read-char "key :")))
     (pcase tecla
       (?d (kill-line))
+      (?m (mi/elegir-buffer))
 	    (?t (call-interactively 'mi/buscar-atajo))
       (?s (kill-region (point) (save-excursion (back-to-indentation) (point))))
       (_  (message "Tecla no asignada: %c" tecla))))
@@ -658,6 +798,10 @@
 	  ((and (= my-toggle-var 0)(= num-mode 0)) 
 	    (insert "n")
 	)
+   ((= my-toggle-var 1)
+    (seleccionar-simbolo-actual)
+		(setq mode-select 1)
+		 (setq my-toggle-var 2))
    ((= my-toggle-var 4)
     (insert "\\")
 		(setq my-toggle-var 0))
@@ -677,8 +821,8 @@
 	 ((= my-toggle-var 1)
 	   (next-line))
    ((= my-toggle-var 4)
-    (insert "o")
-		(setq my-toggle-var 0))
+		(setq my-toggle-var 0)
+    (mi-menu-char))
     (t
     (messages-mode my-toggle-var))))
 
@@ -778,7 +922,16 @@
 (defun my-u-function ()
 	(interactive)
 	(cond
-	 ;(copiar-ruta))
+  
+	 ((= my-toggle-var 1)
+		(kill-new (string-trim-right (thing-at-point 'line t))))
+	 ((= my-toggle-var 2)
+		(when (use-region-p)
+			(kill-ring-save (region-beginning) (region-end)) ; copia al portapapeles
+			(deactivate-mark))                                ; desactiva selección
+		(setq my-toggle-var 1)
+		(setq mode-select 0)
+		(messages-mode my-toggle-var))
 	  ((and (= my-toggle-var 0)(= num-mode 1)) 
 	    (insert "6")
 	)
@@ -808,6 +961,9 @@
 	(interactive)
 	(cond
 	 ;(copiar-ruta))
+	 ((= my-toggle-var 1)
+		(yank)
+		(message "Texto pegado"))
 	((= my-toggle-var 0)
 	    (insert "w")
 	)
@@ -836,6 +992,9 @@
 	(interactive)
 	(cond
 	 ;(copiar-ruta))
+	((= my-toggle-var 1)
+		(setq my-toggle-var 0)
+    (mi/elegir-tab))
 	((= my-toggle-var 0)
 	    (insert "y")
 	)
@@ -911,11 +1070,6 @@
 		(setq my-toggle-var 1)
 		(setq mode-select 0)
 		(messages-mode my-toggle-var))
-
-	 ((= my-toggle-var 4)
-		(setq my-toggle-var 5)
-		(messages-mode my-toggle-var)
-		(message "Modo mensajes activado")) 
 
 	 ;; Por defecto: backspace normal
 	 (t
