@@ -1502,6 +1502,9 @@
 (global-set-key (kbd "RET") #'my-enter-funcion)
   
 (mi/registrar-atajo "j" "buscar file (dired-mode)")
+(mi/registrar-atajo "lb" "ver commits (magit)")
+(mi/registrar-atajo "Pp" "push github (magit)")
+(mi/registrar-atajo "magit-status" "open magit (git)")
 (mi/registrar-atajo "SPC" "prev file (dired-mode)")
 (mi/registrar-atajo "x" "xdg-open file (dired-mode)")
 (mi/registrar-atajo "h" "save file (dired-mode)")
