@@ -5,7 +5,7 @@
  ;; Your init file should contain only one such instance.
  ;; If there is more than one, they won't work right.
  '(custom-enabled-themes '(tango))
- '(package-selected-packages '(apheleia exec-path-from-shell orderless vertico)))
+ '(package-selected-packages '(apheleia exec-path-from-shell magit orderless vertico)))
 (custom-set-faces
  ;; custom-set-faces was added by Custom.
  ;; If you edit it by hand, you could mess it up, so be careful.
@@ -227,6 +227,11 @@
 
 (defun line-word-search-jump ()         
   (interactive)
+      (define-key minibuffer-local-map (kbd "SPC")
+     (lambda ()
+      (interactive)
+      (exit-minibuffer)))
+
   (let* ((target (read-string "Buscar : "))
          (matches (unless (string-empty-p target)
                     (line-jump--get-current-line-matches target))))
@@ -249,15 +254,21 @@
 (defvar-local busqueda-term-buffer nil)
 (defun FinalizarInput ()
   (interactive)
-  (let ((comando (string-trim (buffer-string)))
-        (term-buffer busqueda-term-buffer))
-    (when (buffer-live-p term-buffer)
-      (with-current-buffer term-buffer
-        (let ((proc (get-buffer-process term-buffer)))
-          (when proc
-            (term-send-string proc (concat comando "\n"))))))
-    (message "Enviado.")))
-    
+  (let* ((linea (string-trim
+                 (buffer-substring-no-properties
+                  (line-beginning-position)
+                  (line-end-position))))
+         (term-buffer busqueda-term-buffer))
+    (if (string-empty-p linea)
+        (message "La línea actual está vacía.")
+      (if (buffer-live-p term-buffer)
+          (let ((proc (get-buffer-process term-buffer)))
+            (if proc
+                (progn
+                  (term-send-string proc (concat linea "\n"))
+                  (message "Enviado: %s" linea))
+              (message "El buffer de terminal no tiene un proceso activo.")))
+        (message "El buffer de terminal no está activo.")))))
 ;; Modo mayor para el buffer temporal
 (define-derived-mode busqueda-term-mode text-mode "BusquedaTerm"
   "Modo para ingresar comandos a una terminal.")
@@ -327,6 +338,61 @@
             (unless (invisible-p pos)
               (push pos matches))))))
     (nreverse matches)))
+(defun mi/encerrar-seleccion (start-pos end-pos)
+  "Encierra la región activa entre START-POS y END-POS."
+  (interactive)
+  (unless (use-region-p)
+    (user-error "No hay ninguna región seleccionada"))
+
+  (let ((inicio (region-beginning))
+        (final (region-end)))
+    (save-excursion
+      ;; Insertar al final de la selección.
+      (goto-char final)
+      (insert start-pos)
+
+      ;; Insertar al inicio de la selección.
+      (goto-char inicio)
+      (insert end-pos))))
+(defun mi/seleccionar-entre (start-text end-text)
+  "Selecciona el contenido entre START-TEXT y END-TEXT."
+  (interactive "sDelimitador inicial: \nsDelimitador final: ")
+  (let ((inicio (save-excursion
+                  (search-backward start-text nil t)))
+        (final (save-excursion
+                 (search-forward end-text nil t))))
+    (unless (and inicio final)
+      (user-error "No se encontraron ambos delimitadores"))
+    (goto-char (+ inicio (length start-text)))
+    (set-mark (- final (length end-text)))
+    (activate-mark)(setq my-toggle-var 2)(setq mode-select 1)))
+(defun set-rango-sel ()
+  (interactive)
+  (setq accion-buscar nil)
+  (let ((name
+         (minibuffer-with-setup-hook
+             (lambda ()
+               (let ((map (make-sparse-keymap)))
+                 (set-keymap-parent map (current-local-map))
+                 (define-key map (kbd "SPC")
+                             (lambda ()
+                               (interactive)
+                               (setq accion-buscar 'buscar-on)
+                               (exit-minibuffer)))
+                 (define-key map (kbd "TAB")
+                             (lambda ()
+                               (interactive)
+                               (if (eq my-toggle-var 4)
+                                   (forward-char)
+                                 (setq my-toggle-var 4))))
+                 (use-local-map map)))
+           (read-string "rango : "))))
+    (pcase accion-buscar
+      ('buscar-on
+            (message name)
+            (mi/rodear-region "</p>" "<p>")
+            )))
+   (setq my-toggle-var 1))
 
 (defun pro-blink ()
   (interactive)
@@ -380,9 +446,8 @@
 			(setq buscar-contex 1)
 			(setq my-toggle-var 1) 
 			(setq accion-buscar 'buscar-on)
-			(exit-minibuffer)
-	) 
-		)
+			(exit-minibuffer)))
+     (define-key minibuffer-local-map (kbd "SPC") nil)
 		(let* ((name (read-string "buscar : ")))
 	(pcase accion-buscar 
 			('buscar-on 
@@ -545,7 +610,29 @@
 (recentf-mode 1 )
 
 ;; Opcional: aumentar el número de archivos recordados
-(setq recentf-max-saved-items  10 )
+(setq recentf-max-saved-items  20 )
+(defvar my-saved-line nil  
+  "Línea guardada del cursor en el buffer actual.")
+
+(defun my-save-current-line ()
+  "Guarda la línea actual del cursor en `my-saved-line`."
+  (interactive)
+  (setq my-saved-line (line-number-at-pos))
+  (message "Línea %d guardada" my-saved-line))
+  
+(defun my-select-from-saved-line ()
+  "Selecciona desde la línea guardada hasta la posición actual."
+  (interactive)
+  (if my-saved-line
+      (let ((start (save-excursion
+                     (goto-line my-saved-line)
+                     (point)))
+            (end (point)))
+        (goto-char start)
+        (set-mark-command nil)
+        (goto-char end))
+    (message "No hay línea guardada. Usa `my-save-current-line` primero.")))
+		
 
 ;; Guardar la lista cada vez que cierras un archivo o sales de Emacs
 (add-hook 'kill-emacs-hook #'recentf-save-list)
@@ -775,13 +862,22 @@
   (setq my-toggle-var 2)
     (setq mode-select 1)
   (mark-whole-buffer))
+(defun pegar-new-line ()
+  	  (newline)
+	  (move-beginning-of-line 1)
+	  (yank)
+	  (setq my-toggle-var 1)
+(messages-mode my-toggle-var))
+
 (defun mi-menu-b()
   "Espera una sola letra y ejecuta una acción al instante."
   (interactive)
   (let ((tecla (read-char "key :")))
     (pcase tecla
       (?d (kill-line)(setq my-toggle-var 1))
+      (?q (mi/seleccionar-entre "<body>" "</body>"))
       (?m (mi/elegir-buffer))
+      (?w (pegar-new-line))
       (?f (selectall))
       (?v (mi/buscar-comando))
 	    (?t (call-interactively 'mi/buscar-atajo))
@@ -852,6 +948,10 @@
   "Inserta texto según `my-toggle-var' o muestra su valor en el minibuffer."
   (interactive)
   (cond
+   ((= my-toggle-var 1)
+    (setq my-toggle-var 2)
+    (setq mode-select 1)
+   (my-select-from-saved-line))
    ((= my-toggle-var 0)
     (insert "c"))
    ((= my-toggle-var 4)
@@ -864,7 +964,8 @@
 (defun my-d-function ()
 	(interactive)
 	(cond
-	 ;(copiar-ruta))
+    ((= my-toggle-var 1)
+     (my-save-current-line))
 	((= my-toggle-var 2)
     (deactivate-mark)
 		(setq my-toggle-var 1)
@@ -1409,9 +1510,11 @@
 (mi/registrar-atajo "u" "up level file (dired-mode)")
 (mi/registrar-atajo "e" "new file (dired-mode)")
 (mi/registrar-atajo "r" "rename file (dired-mode)")
-(mi/registrar-atajo "k" "git (dired-mode)")
+(mi/registrar-atajo "k" "git (dired-mode)") 
+(mi/registrar-atajo "bq" "seleccion entre <body></body>")
 (mi/registrar-atajo "bs" "delete line left")
 (mi/registrar-atajo "bd" "delete line right")
+(mi/registrar-atajo "bw" "pegar nueva linea")
 (mi/registrar-atajo "c" "copy path file (dired-mode)")
 (mi/registrar-atajo "in" "delete tab")
 (mi/registrar-atajo "im" "delete window")
@@ -1435,6 +1538,14 @@
 (mi/registrar-comando
  "de html a pdf (weasyprint)"
  "weasyprint pagina.html salida.pdf")
+ (mi/registrar-comando
+ "markdown a pdf (pandoc)"
+ "pandoc info.md -o salida.pdf")
+
+ (mi/registrar-comando
+ "de html a pdf (weasyprint)"
+ "weasyprint pagina.html salida.pdf")
+
 (mi/registrar-comando
  "basic html plantilla"
  "<!DOCTYPE html>
@@ -1450,3 +1561,7 @@
     <script src=\"index.js\"></script>
   </body>
 </html>")
+
+(define-key minibuffer-local-map (kbd "q") #'abort-recursive-edit)
+(with-eval-after-load 'transient
+  (define-key transient-map (kbd "q") #'transient-quit-one))
