@@ -5,7 +5,8 @@
  ;; Your init file should contain only one such instance.
  ;; If there is more than one, they won't work right.
  '(custom-enabled-themes '(tango))
- '(package-selected-packages '(apheleia exec-path-from-shell magit orderless vertico)))
+ '(package-selected-packages
+   '(apheleia eat exec-path-from-shell magit orderless vertico)))
 (custom-set-faces
  ;; custom-set-faces was added by Custom.
  ;; If you edit it by hand, you could mess it up, so be careful.
@@ -14,6 +15,9 @@
  '(default ((t (:family "JetBrains Mono NL" :foundry "JB  " :slant normal :weight regular :height 158 :width normal))))
  '(tab-bar-mode t))
 
+(package-initialize)
+(unless package-archive-contents
+  (package-refresh-contents))
 (setq-default imenu-auto-rescan t)
 (setq make-backup-files nil)      ;; Detener creación de archivos ~
 (setq auto-save-default nil)       ;; Detener creación de archivos #...#
@@ -62,7 +66,6 @@
   :custom
   (completion-styles '(orderless basic))
   (completion-category-overrides '((file (styles basic partial-completion)))))
-
 (defun my-next-match ()
 	(interactive)
 			(search-forward x-search nil t))
@@ -251,7 +254,17 @@
       
 ;; terminal mode
 (require 'subr-x)
+
 (defvar-local busqueda-term-buffer nil)
+
+(defun mi/term-scroll-al-final (term-buffer)
+  "Mueve el punto al final de TERM-BUFFER y actualiza sus ventanas visibles."
+  (when (buffer-live-p term-buffer)
+    (with-current-buffer term-buffer
+      (goto-char (point-max))
+      (dolist (win (get-buffer-window-list term-buffer nil t))
+        (set-window-point win (point-max))))))
+
 (defun FinalizarInput ()
   (interactive)
   (let* ((linea (string-trim
@@ -265,55 +278,58 @@
           (let ((proc (get-buffer-process term-buffer)))
             (if proc
                 (progn
+                  (mi/term-scroll-al-final term-buffer)
                   (term-send-string proc (concat linea "\n"))
-                  (message "Enviado: %s" linea))
+                  (run-at-time "0.05 sec" nil #'mi/term-scroll-al-final term-buffer))
               (message "El buffer de terminal no tiene un proceso activo.")))
         (message "El buffer de terminal no está activo.")))))
-;; Modo mayor para el buffer temporal
+
 (define-derived-mode busqueda-term-mode text-mode "BusquedaTerm"
   "Modo para ingresar comandos a una terminal.")
+
 (defun CerrarBuscarMode ()
   "Cierra la ventana y el buffer de entrada de comandos."
   (interactive)
   (kill-buffer-and-window)
-  (tab-bar-close-tab)
-  )
-;; Tecla Suprimir (Delete) para enviar el comando
+  (tab-bar-close-tab))
+
 (define-key busqueda-term-mode-map (kbd "<delete>") #'FinalizarInput)
-;; Tecla Escape para cerrar la ventana y el buffer
 (define-key busqueda-term-mode-map (kbd "<escape>") #'CerrarBuscarMode)
+
 (defun BuscarMode ()
   (interactive)
   (let ((term-buffer (current-buffer)))
-    ;; Abre una ventana pequeña abajo
-    (split-window-vertically -4)
-    (other-window 1)
+    (when (buffer-live-p term-buffer)
+      (split-window-vertically -4)
+      (other-window 1)
 
-    ;; Crea un NUEVO buffer temporal
-    (switch-to-buffer (generate-new-buffer "*BusquedaTerm*"))
-    (erase-buffer)
+      (let ((buf (generate-new-buffer "*BusquedaTerm*")))
+        (switch-to-buffer buf)
+        (erase-buffer)
+        (busqueda-term-mode)
+        (setq busqueda-term-buffer term-buffer))
 
-    ;; Activa el modo especial
-    (busqueda-term-mode)
+      (message "Escribe tu comando y presiona Suprimir para enviar."))))
 
-    ;; Este buffer recuerda a qué terminal pertenece
-    (setq busqueda-term-buffer term-buffer)
-
-    (message "Escribe tu comando y presiona Enter.")))
 (defun mi/nueva-term ()
-  "Abre una nueva instancia de term con /bin/bash sin reutilizar buffers."
+  "Abre una nueva instancia de term con /bin/bash y devuelve el buffer."
   (interactive)
-  (let ((term-buffer (generate-new-buffer-name "*term-bash*")))
-    (ansi-term "/bin/bash" term-buffer)))
+  (let* ((nombre (generate-new-buffer-name "term-bash"))
+         (buf (ansi-term "/bin/bash" nombre)))
+    (when (buffer-live-p buf)
+      (with-current-buffer buf
+        (setq-local term-scroll-to-bottom-on-output 'all)
+        (setq-local scroll-conservatively 101)))
+    buf))
+
 (defun new-term-mode ()
   (interactive)
   (tab-bar-new-tab)
-  (mi/nueva-term)
-  (BuscarMode))
-  
-(with-eval-after-load 'term
-  (define-key term-raw-map (kbd "-") #'BuscarMode))
-    
+  (let ((term-buf (mi/nueva-term)))
+    (when (buffer-live-p term-buf)
+      (switch-to-buffer term-buf)
+      (BuscarMode))))
+
 ;;;###autoload
 (defun visible-char-jump (char)
   "Salta a una ocurrencia visible de CHAR en la ventana actual."
@@ -427,7 +443,8 @@
   (interactive)
   (delete-region (line-beginning-position)
                  (min (point-max) (1+ (line-end-position)))))
-   
+
+
 (defvar x-search "def")       
 (defun pro-searh () 
 		(interactive)
@@ -840,6 +857,8 @@
   (let ((tecla (read-char "ch :")))
     (pcase tecla
       (?s (insert "@"))
+      (?m (seleccionar-simbolo-actual)(call-interactively 'upcase-region)(deactivate-mark)(forward-symbol 1))
+      (?u (insert "~"))
       (?e (insert "<>")(backward-char))
       (_  (message "Tecla no asignada: %c" tecla)))))       
 (defun mi-menu-enter() 
@@ -853,6 +872,7 @@
 (defun mi-menu-g()
   "Espera una sola letra y ejecuta una acción al instante."
   (interactive)
+  (define-key minibuffer-local-map (kbd "SPC") nil)
   (let ((tecla (read-char "key :")))
     (pcase tecla
       (?u (new-term-mode))
@@ -863,6 +883,7 @@
     (setq mode-select 1)
   (mark-whole-buffer))
 (defun pegar-new-line ()
+    (end-of-line)
   	  (newline)
 	  (move-beginning-of-line 1)
 	  (yank)
@@ -1086,13 +1107,14 @@
 (defun my-k-function ()
 	(interactive)
 	(cond
-	 ;(copiar-ruta))
 	  ((and (= my-toggle-var 0)(= num-mode 0)) 
 	    (insert "k")
 	)
-	  ((and (= my-toggle-var 0)(= num-mode 1)) 
+	 ((and (= my-toggle-var 0)(= num-mode 1)) 
 	    (insert "2")
     )
+   ((= my-toggle-var 1)
+   	 (call-interactively 'xref-find-definitions))
    ((= my-toggle-var 4)
     (insert "_")
 		(setq my-toggle-var 0))
@@ -1312,6 +1334,9 @@
 (defun my-v-function ()
 	(interactive)
 	(cond
+    ((= my-toggle-var 1)
+      (message "go match")
+      (setq buscar-contex 2))
     	((= my-toggle-var 2)
         (set-select-buscar))
 	((= my-toggle-var 0)
@@ -1342,7 +1367,10 @@
 
 (defun my-x-function ()
 	(interactive)
-	(cond
+	(cond                               
+	 ((= my-toggle-var 2)               
+         (call-interactively 'upcase-region)
+       (setq my-toggle-var 1))
 	 ((= my-toggle-var 1)
 		(mi/borrar-linea-sin-copiar)
 		(message "Línea borrada")) 
@@ -1398,6 +1426,8 @@
 (defun my-space-function ()  
 	(interactive)  
 	(cond
+     ((and (= my-toggle-var 1)(= buscar-contex 2))
+              (call-interactively 'my/xref-prev-match))
 	((and (= my-toggle-var 1)(= buscar-contex 0))  
 				(progn (undo)))
 	((= my-toggle-var 4)
@@ -1421,6 +1451,8 @@
 		(interactive)
 	(cond
 	 ;; Modo visual: nueva línea con indentación
+     ((and (= my-toggle-var 1)(= buscar-contex 2))
+        (call-interactively 'my/xref-next-match))
 	 ((and (= my-toggle-var 1)(= buscar-contex 1))
 		(my-next-match)) 
 	 ((and (= my-toggle-var 1)(= buscar-contex 0)) 
@@ -1468,6 +1500,14 @@
 			(message "Saltos agregados, cursor arriba y movido 4 espacios")))
 	(t
 			(company-manual-begin))))
+            
+(add-hook 'c++-mode-hook
+					(lambda ()
+						(local-set-key (kbd ";") #'my-toggle)))
+(add-hook 'java-mode-hook
+          (lambda ()
+            (local-set-key (kbd ";") #'my-toggle)))
+
 (global-set-key (kbd "a") #'my-a-function)
 (global-set-key (kbd "b") #'my-b-function)
 (global-set-key (kbd "c") #'my-c-function)
@@ -1496,15 +1536,12 @@
 (global-set-key (kbd "SPC") #'my-space-function)
 (global-set-key [backspace] #'my-backspace-function)
 (global-set-key (kbd "z") #'my-z-function)
-(global-set-key (kbd "2") #'my-dos-function)
+(global-set-key (kbd "1") #'my-dos-function)
 (global-set-key (kbd ";") #'my-toggle)
 (global-set-key (kbd "TAB") #'my-tab-function)
 (global-set-key (kbd "RET") #'my-enter-funcion)
   
 (mi/registrar-atajo "j" "buscar file (dired-mode)")
-(mi/registrar-atajo "lb" "ver commits (magit)")
-(mi/registrar-atajo "Pp" "push github (magit)")
-(mi/registrar-atajo "magit-status" "open magit (git)")
 (mi/registrar-atajo "SPC" "prev file (dired-mode)")
 (mi/registrar-atajo "x" "xdg-open file (dired-mode)")
 (mi/registrar-atajo "h" "save file (dired-mode)")
@@ -1521,6 +1558,7 @@
 (mi/registrar-atajo "c" "copy path file (dired-mode)")
 (mi/registrar-atajo "in" "delete tab")
 (mi/registrar-atajo "im" "delete window")
+(mi/registrar-atajo "ou" "~")
 (mi/registrar-atajo "z" "eliminar file (dired-mode)")
   
 (add-hook 'html-mode-hook #'apheleia-mode)
@@ -1536,6 +1574,22 @@
  "Crear entorno virtual en Python"
  "Windows: python -m venv .venv\nmacOS / Linux: python3 -m venv .venv")
 (mi/registrar-comando
+ "cmd : buscar-repo-github"
+  "g+Space : buscar-repo-github")
+(mi/registrar-comando
+ "cmd : mi-crear-xnotas"
+  "g+Space : mi-crear-xnotas")
+(mi/registrar-comando
+ "cmd : mi-publicar-y-limpiar-xnotas"
+  "g+Space : mi-publicar-y-limpiar-xnotas")
+(mi/registrar-comando
+ "cmd : ver-xnotas-branch"
+  "g+Space : ver-xnotas-sbranch")
+(mi/registrar-comando
+ "cmd : crear-repositorio-github"
+  "g+Space : crear-repositorio-github")
+
+(mi/registrar-comando
  "markdown a html (pandoc)"
  "pandoc documento.md -s -o documento.html")
 (mi/registrar-comando
@@ -1544,7 +1598,23 @@
  (mi/registrar-comando
  "markdown a pdf (pandoc)"
  "pandoc info.md -o salida.pdf")
-
+ (mi/registrar-comando
+ "magit (git) funcionalidad"
+  "- abrir magit : (linea de comandos)
+      magit-status
+   - ver commits :   atajo -> l  b
+   - nuevo commit : 
+       aceptar todos cambios -> S
+       pulsa c  para abrir el panel de opciones de commit
+       pulsa c de nuevo para crear un commit estandar
+       escribe el mensaje del commit en la primera linea del buffer abierto
+       pulsa C-c C-c para guardar el mensaje y finalizar el commit
+    - push a github : 
+       atajo  P  y luego p  finalmente acepta el input.           
+    - set url push : 
+       En Magit, presiona M (remotos) y luego 'a' para añadir el remoto (por ejemplo, origin) con esa URL.
+       verificación: En la cabecera de magit-status aparece el remoto origin listado junto a Head: master.
+   ")
  (mi/registrar-comando
  "de html a pdf (weasyprint)"
  "weasyprint pagina.html salida.pdf")
@@ -1565,6 +1635,180 @@
   </body>
 </html>")
 
-(define-key minibuffer-local-map (kbd "q") #'abort-recursive-edit)
-(with-eval-after-load 'transient
-  (define-key transient-map (kbd "q") #'transient-quit-one))
+;(define-key minibuffer-local-map (kbd "q") #'abort-recursive-edit)
+;(with-eval-after-load 'transient
+; (define-key transient-map (kbd "q") #'transient-quit-one))
+(defun buscar-repo-github (repo-name)
+  "Comprueba si REPO-NAME existe en los repositorios del usuario autenticado en gh."
+  (interactive "sNombre del repositorio a buscar: ")
+  (let* ((repos (process-lines "gh" "repo" "list" "--limit" "100"
+                               "--json" "name" "--jq" ".[].name"))
+         (matches (seq-filter (lambda (r) (string-match-p (regexp-quote repo-name) r)) repos)))
+    (if matches
+        (message "Existe (%d coincidencia%s): %s"
+                 (length matches)
+                 (if (= (length matches) 1) "" "s")
+                 (string-join matches ", "))
+      (message "No existe ningún repositorio que coincida con \"%s\"." repo-name))))
+(defun mi-crear-xnotas (nombre-rama)   
+  "Crea una carpeta xNotas junto al directorio del archivo actual,
+inicia un repo Git, crea una rama con NOMBRE-RAMA y añade miNota.md."
+  (interactive "sNombre de la nota (rama): ")
+  (let* ((archivo-actual (or (buffer-file-name) default-directory))
+         ;; Directorio que contiene el archivo actual
+         (dir-archivo (file-name-directory (expand-file-name archivo-actual)))
+         ;; Ruta padre (donde está la carpeta del archivo actual)
+         (dir-padre (file-name-directory (directory-file-name dir-archivo)))
+         (dir-xnotas (expand-file-name "xNotas" dir-padre))
+         (archivo-nota (expand-file-name "miNota.md" dir-xnotas))
+         ;; Limpiar espacios en el nombre de la rama para evitar errores en Git
+         (rama-limpia (replace-regexp-in-string "[[:space:]]+" "-" (string-trim nombre-rama))))
+
+    (when (string-empty-p rama-limpia)
+      (user-error "El nombre de la nota no puede estar vacío"))
+
+    ;; 1. Si ya existe xNotas, eliminarla recursivamente
+    (when (file-exists-p dir-xnotas)
+      (delete-directory dir-xnotas t))
+
+    ;; 2. Crear la nueva carpeta xNotas
+    (make-directory dir-xnotas t)
+
+    ;; 3. Crear el archivo miNota.md
+    (with-temp-file archivo-nota
+      (insert (format "# %s\n\n" nombre-rama)))
+
+    ;; 4. Ejecutar comandos Git dentro de xNotas
+    (let ((default-directory dir-xnotas))
+      (shell-command "git init")
+      (shell-command (format "git checkout -b %s" (shell-quote-argument rama-limpia)))
+      (shell-command "git add miNota.md"))
+
+    ;; 5. Abrir miNota.md en Emacs
+    (find-file archivo-nota)
+    (message "Listo: xNotas creada en %s en la rama '%s'" dir-xnotas rama-limpia)))
+(defun mi--encontrar-raiz-xnotas ()
+  "Devuelve la ruta de la carpeta xNotas si el buffer o directorio actual está dentro de ella, o nil."
+  (let* ((ruta-base (expand-file-name (or (buffer-file-name) default-directory)))
+         (dir-actual (if (file-directory-p ruta-base)
+                         (file-name-as-directory ruta-base)
+                       (file-name-directory ruta-base)))
+         (actual dir-actual)
+         (encontrado nil))
+    (while (and actual (not encontrado))
+      (if (string= (file-name-nondirectory (directory-file-name actual)) "xNotas")
+          (setq encontrado actual)
+        (let ((padre (file-name-directory (directory-file-name actual))))
+          (setq actual (if (string= padre actual) nil padre)))))
+    encontrado))
+
+(defun mi--cerrar-buffers-en-dir (dir)
+  "Cierra sin preguntar los buffers que visitan archivos dentro de DIR."
+  (let ((dir-norm (file-name-as-directory (expand-file-name dir))))
+    (dolist (buf (buffer-list))
+      (let ((f (buffer-file-name buf)))
+        (when (and f (string-prefix-p dir-norm (expand-file-name f)))
+          (with-current-buffer buf
+            (set-buffer-modified-p nil))
+          (kill-buffer buf))))))
+
+(defun mi-publicar-y-limpiar-xnotas ()
+  "Verifica estar dentro de xNotas, hace commit con el nombre de la rama actual,
+hace push a https://github.com/Mewtwo-pro/mis-notas.git y elimina xNotas."
+  (interactive)
+  (let ((dir-xnotas (mi--encontrar-raiz-xnotas))
+        (remote-url "https://github.com/Mewtwo-pro/mis-notas.git"))
+    (unless dir-xnotas
+      (user-error "No estás dentro de ninguna carpeta xNotas"))
+
+    ;; Guardar buffer actual si tiene cambios sin guardar
+    (when (and (buffer-file-name) (buffer-modified-p))
+      (save-buffer))
+
+    (let* ((default-directory dir-xnotas)
+           (rama (string-trim
+                  (shell-command-to-string "git rev-parse --abbrev-ref HEAD"))))
+      (when (or (string-empty-p rama) (string= rama "HEAD"))
+        (user-error "No se pudo determinar una rama Git válida"))
+
+      ;; 1. Asegurar cambios preparados y hacer commit con el nombre de la rama actual
+      (unless (zerop (shell-command "git add -A"))
+        (user-error "Error al ejecutar git add"))
+
+      (unless (zerop (shell-command
+                      (format "git commit -m %s" (shell-quote-argument rama))))
+        (user-error "Error al hacer commit (verifica que haya cambios o identidad git configurada)"))
+
+      ;; 2. Push de la rama actual al repositorio remoto indicado
+      (unless (zerop (shell-command
+                      (format "git push -u %s %s"
+                              (shell-quote-argument remote-url)
+                              (shell-quote-argument rama))))
+        (user-error "Falló el git push; intente de nuevo  :("))
+
+      ;; 3. Moverse fuera de xNotas, cerrar buffers internos y borrar la carpeta
+      (let ((dir-salida (file-name-directory (directory-file-name dir-xnotas))))
+        (when (string-prefix-p (file-name-as-directory (expand-file-name dir-xnotas))
+                               (expand-file-name default-directory))
+          (cd dir-salida))
+        (mi--cerrar-buffers-en-dir dir-xnotas)
+        (delete-directory dir-xnotas t)
+        (setq default-directory dir-salida)
+        (message "Publicado '%s' y carpeta xNotas eliminada." rama)))))
+
+(defun ver-xnotas-branch ()
+  "Busca una rama de Mewtwo-pro/mis-notas y la abre en el navegador."
+  (interactive)
+  (let* ((repo-url "https://github.com/Mewtwo-pro/mis-notas.git")
+         (web-base "https://github.com/Mewtwo-pro/mis-notas/blob/")
+         (raw-lines (process-lines "git" "ls-remote" "--heads" repo-url))
+         (branches (mapcar (lambda (line)
+                             (car (last (split-string line "refs/heads/"))))
+                           raw-lines)))
+    (if (null branches)
+        (message "No se encontraron ramas o no hubo respuesta del repositorio.")
+      (let* ((chosen (completing-read "Abrir rama en navegador: " branches nil t))
+             (encoded (url-hexify-string chosen))
+             (target-url (concat web-base encoded "/miNota.md")))
+        (browse-url target-url)
+        (message "Abriendo %s" target-url)))))
+(defun crear-repositorio-github (repo-name &optional private)
+  "Create a GitHub repo named REPO-NAME in the current buffer's directory and push.
+With prefix argument PRIVATE (C-u), create a private repository."
+  (interactive
+   (let* ((base-dir (file-name-directory (or (buffer-file-name) default-directory)))
+          (default-name (file-name-nondirectory (directory-file-name base-dir)))
+          (name (read-string (format "Nombre del repositorio (default %s): " default-name)
+                             nil nil default-name)))
+     (list name current-prefix-arg)))
+  (let* ((dir (file-name-directory (or (buffer-file-name) default-directory)))
+         (visibility (if private "--private" "--public"))
+         (cmd (format "gh repo create %s %s --source=. --remote=origin --push"
+                      (shell-quote-argument repo-name)
+                      visibility)))
+    (unless (and dir (file-directory-p dir))
+      (user-error "No se pudo determinar un directorio válido para el buffer actual"))
+    (let ((default-directory dir))
+      (if (zerop (shell-command cmd))
+          (message "Repositorio '%s' creado y subido desde %s" repo-name dir)
+        (user-error "Falló la ejecución de gh repo create en %s" dir)))))
+
+(with-eval-after-load 'eglot
+  ;; Evitar que Eglot gestione o active automáticamente estas funciones
+  (add-to-list 'eglot-stay-out-of 'flymake)
+  (add-to-list 'eglot-stay-out-of 'inlay-hints)
+  (add-to-list 'eglot-stay-out-of 'eldoc)
+  (add-to-list 'eglot-stay-out-of 'eglot-highlight-symbol-mode)
+
+  ;; Desactivar :documentHighlightProvider en el servidor LSP (quita el resaltado de similares)
+  (add-to-list 'eglot-ignored-server-capabilities :documentHighlightProvider)
+
+  ;; Asegurar que queden apagados al entrar en eglot-managed-mode
+  (add-hook 'eglot-managed-mode-hook
+            (lambda ()
+              (eldoc-mode -1)
+              (eglot-inlay-hints-mode -1)
+              (when (bound-and-true-p eglot-highlight-symbol-mode)
+                (eglot-highlight-symbol-mode -1)))))
+
+(global-eldoc-mode -1)
