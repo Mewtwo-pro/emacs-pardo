@@ -6,13 +6,14 @@
  ;; If there is more than one, they won't work right.
  '(custom-enabled-themes '(tango))
  '(package-selected-packages
-   '(apheleia eat exec-path-from-shell magit orderless vertico)))
+   '(apheleia eat exec-path-from-shell magit orderless vertico))
+ '(tool-bar-mode nil))
 (custom-set-faces
  ;; custom-set-faces was added by Custom.
  ;; If you edit it by hand, you could mess it up, so be careful.
  ;; Your init file should contain only one such instance.
  ;; If there is more than one, they won't work right.
- '(default ((t (:family "JetBrains Mono NL" :foundry "JB  " :slant normal :weight regular :height 158 :width normal))))
+ '(default ((t (:family "DejaVu Sans Mono" :foundry "PfEd" :slant normal :weight regular :height 158 :width normal))))
  '(tab-bar-mode t))
 
 (package-initialize)
@@ -256,7 +257,8 @@
 (require 'subr-x)
 
 (defvar-local busqueda-term-buffer nil)
-
+(defvar code-buffer nil)
+(defvar task-buffer nil)
 (defun mi/term-scroll-al-final (term-buffer)
   "Mueve el punto al final de TERM-BUFFER y actualiza sus ventanas visibles."
   (when (buffer-live-p term-buffer)
@@ -321,6 +323,75 @@
         (setq-local term-scroll-to-bottom-on-output 'all)
         (setq-local scroll-conservatively 101)))
     buf))
+(defun data-task-json (key)
+  (interactive)
+  (let ((root (magit-toplevel)))
+    (unless root
+      (user-error "No estás dentro de un repositorio Git"))
+    (let* ((file (expand-file-name "play.json" root))
+           (data (with-temp-buffer
+                   (insert-file-contents file)
+                   (goto-char (point-min))
+                   (json-parse-buffer)))
+           (valor (gethash key data)))
+      (message "valor: %S" valor)
+      valor)))
+   
+(defun mi-nueva-term-task()
+  (interactive)
+  (let* ((nombre (generate-new-buffer-name "term-task"))
+         (buf (ansi-term "/bin/bash" nombre)))
+    (when (buffer-live-p buf)
+      (with-current-buffer buf
+        (setq-local term-scroll-to-bottom-on-output 'all)
+        (setq-local scroll-conservatively 101)))
+    buf)
+          (let ((proc (get-buffer-process (current-buffer))))
+            (if proc
+                (progn
+          (mi/term-scroll-al-final (current-buffer))
+          (setq task-buffer (current-buffer))
+          (term-send-string proc (concat (data-task-json "cmd") "\n"))
+          (run-at-time "0.05 sec" nil #'mi/term-scroll-al-final (current-buffer))
+          )))
+    )
+(defun switch-task-term ()
+  (interactive)
+       (switch-to-buffer task-buffer)
+          (let ((proc (get-buffer-process (current-buffer))))
+            (if proc
+                (progn
+          (mi/term-scroll-al-final (current-buffer))
+          (setq task-buffer (current-buffer))
+          (message "switch term-task")
+          )))
+ )
+(defun switch-and-cmd ()
+  (interactive)
+       (switch-to-buffer task-buffer)
+          (let ((proc (get-buffer-process (current-buffer))))
+            (if proc
+                (progn
+          (mi/term-scroll-al-final (current-buffer))
+          (setq task-buffer (current-buffer))
+          (term-send-string proc (concat (data-task-json "cmd") "\n"))
+          (run-at-time "0.05 sec" nil #'mi/term-scroll-al-final (current-buffer))
+          )))
+ )
+(defun send-cmd ()
+  (interactive)
+  (when-let ((proc (get-buffer-process (current-buffer))))
+    (term-send-string proc (concat (data-task-json "cmd") "\n"))))
+(defun send-play ()
+  (interactive)
+  (when-let ((proc (get-buffer-process (current-buffer))))
+    (term-send-string proc (concat (data-task-json "play") "\n"))))
+(defun new-term-task ()
+  (interactive)
+  (let ((term-buf (mi-nueva-term-task)))
+    (when (buffer-live-p term-buf)
+      (switch-to-buffer term-buf)
+      )))
 
 (defun new-term-mode ()
   (interactive)
@@ -329,7 +400,23 @@
     (when (buffer-live-p term-buf)
       (switch-to-buffer term-buf)
       (BuscarMode))))
+(defun switch-code-buffer ()      
+ (interactive)
+     (setq my-toggle-var 1)
+     (when (buffer-live-p code-buffer)
+       (switch-to-buffer code-buffer)
+     )
+     (message "%s" (buffer-name))
+     (messages-mode my-toggle-var))
 
+(add-hook 'term-mode-hook
+          (lambda ()
+          (define-key term-raw-map (kbd "a") #'term-line-mode)
+          (define-key term-raw-map (kbd "j") #'send-cmd)
+          (define-key term-raw-map (kbd "c") #'send-play)
+          (define-key term-mode-map (kbd "a") #'term-char-mode)
+            (define-key term-mode-map (kbd "k") #'switch-code-buffer)
+            (define-key term-raw-map (kbd "k") #'switch-code-buffer)))
 ;;;###autoload
 (defun visible-char-jump (char)
   "Salta a una ocurrencia visible de CHAR en la ventana actual."
@@ -1049,7 +1136,7 @@
 		(setq my-toggle-var 0)
     (mi-menu-g))
    ((= my-toggle-var 4)
-    (insert "{}")
+    (insert "``")
 		(backward-char)
 		(setq my-toggle-var 0))
     (t
@@ -1058,7 +1145,16 @@
 (defun my-h-function ()
 	(interactive)
 	(cond
-	 ;(copiar-ruta))
+	((= my-toggle-var 2)
+     (setq my-toggle-var 1)
+     (switch-task-term)
+     (messages-mode my-toggle-var))
+	((= my-toggle-var 1)
+     (setq code-buffer (current-buffer))
+     (message "%s" (buffer-name))
+     (if (and task-buffer (buffer-live-p task-buffer))
+      (switch-and-cmd)
+     (new-term-task)))
 	((= my-toggle-var 0)
 	    (insert "h")
 	)
@@ -1094,7 +1190,7 @@
 	    (insert "3")
 	)
    ((= my-toggle-var 4)
-    (insert "``")
+    (insert "{}")
 		(backward-char)
 		(setq my-toggle-var 0))
 	 ((or(= my-toggle-var 1 )(= my-toggle-var 2))
